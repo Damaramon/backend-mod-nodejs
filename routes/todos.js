@@ -1,4 +1,33 @@
 const router = require("express").Router();
+const { auth, requiredScopes } = require("express-oauth2-jwt-bearer");
+
+// 1) Guard: kalau header Authorization kosong / bukan Bearer, balikin 401
+function requireBearerToken(req, res, next) {
+  const h = req.headers.authorization;
+
+  if (!h) {
+    return res.status(401).json({
+      error: "Unauthorized",
+      message: "Missing Authorization header",
+    });
+  }
+
+  if (!h.toLowerCase().startsWith("bearer ")) {
+    return res.status(401).json({
+      error: "Unauthorized",
+      message: "Authorization header must be: Bearer <token>",
+    });
+  }
+
+  next();
+}
+
+// 2) Auth0 JWT check
+const checkJwt = auth({
+  issuerBaseURL: `https://${process.env.AUTH0_DOMAIN}`,
+  audience: process.env.AUTH0_AUDIENCE,
+  tokenSigningAlg: "RS256",
+});
 
 // In-memory "database"
 let todos = [
@@ -7,13 +36,17 @@ let todos = [
 ];
 let nextId = 3;
 
-// GET /api/todos -> list
-router.get("/", (req, res) => {
+// Middleware scopes (pakai guard dulu, baru checkJwt)
+const canRead = [requireBearerToken, checkJwt, requiredScopes("read:todos")];
+const canWrite = [requireBearerToken, checkJwt, requiredScopes("write:todos")];
+
+// GET /api/todos -> list (read)
+router.get("/", ...canRead, (req, res) => {
   res.json(todos);
 });
 
-// GET /api/todos/:id -> detail
-router.get("/:id", (req, res) => {
+// GET /api/todos/:id -> detail (read)
+router.get("/:id", ...canRead, (req, res) => {
   const id = Number(req.params.id);
   const todo = todos.find((t) => t.id === id);
 
@@ -21,8 +54,8 @@ router.get("/:id", (req, res) => {
   res.json(todo);
 });
 
-// POST /api/todos -> create
-router.post("/", (req, res) => {
+// POST /api/todos -> create (write)
+router.post("/", ...canWrite, (req, res) => {
   const { title, completed } = req.body;
 
   if (!title || typeof title !== "string") {
@@ -39,8 +72,8 @@ router.post("/", (req, res) => {
   res.status(201).json(todo);
 });
 
-// PUT /api/todos/:id -> replace (update full)
-router.put("/:id", (req, res) => {
+// PUT /api/todos/:id -> replace (write)
+router.put("/:id", ...canWrite, (req, res) => {
   const id = Number(req.params.id);
   const idx = todos.findIndex((t) => t.id === id);
 
@@ -61,8 +94,8 @@ router.put("/:id", (req, res) => {
   res.json(todos[idx]);
 });
 
-// PATCH /api/todos/:id -> partial update
-router.patch("/:id", (req, res) => {
+// PATCH /api/todos/:id -> partial update (write)
+router.patch("/:id", ...canWrite, (req, res) => {
   const id = Number(req.params.id);
   const todo = todos.find((t) => t.id === id);
 
@@ -72,7 +105,9 @@ router.patch("/:id", (req, res) => {
 
   if (title !== undefined) {
     if (typeof title !== "string" || !title.trim()) {
-      return res.status(400).json({ message: "title must be non-empty string" });
+      return res
+        .status(400)
+        .json({ message: "title must be non-empty string" });
     }
     todo.title = title.trim();
   }
@@ -84,8 +119,8 @@ router.patch("/:id", (req, res) => {
   res.json(todo);
 });
 
-// DELETE /api/todos/:id -> delete
-router.delete("/:id", (req, res) => {
+// DELETE /api/todos/:id -> delete (write)
+router.delete("/:id", ...canWrite, (req, res) => {
   const id = Number(req.params.id);
   const idx = todos.findIndex((t) => t.id === id);
 
